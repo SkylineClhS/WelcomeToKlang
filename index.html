@@ -160,7 +160,7 @@
 <canvas id="gameCanvas"></canvas>
 
 <div id="hud" class="hidden">
-  <div id="scoreBox">0.00 / 2.00 km</div>
+  <div id="scoreBox">0 / 1000 m</div>
 </div>
 
 <div id="speedLabel" class="hidden"></div>
@@ -174,8 +174,9 @@
     <div class="howto">
       Hold / drag anywhere on screen to steer your bicycle.<br>
       Use the &#9650; &#9660; buttons to change your pace.<br>
-      Ride 2 km from sunny morning into the night.<br>
+      Ride 1000 m from sunny morning into the night.<br>
       Dodge potholes, bricks, bottles, parang, vehicles, pedestrians and stray animals.<br>
+      Watch for robbers chasing pedestrians with a parang!<br>
       Traffic gets meaner after dark — one hit and it's <b>Kantoi</b>!
     </div>
     <div><button id="startBtn" class="btn">Mula! (Start)</button></div>
@@ -195,7 +196,7 @@
 <div id="winScreen" class="overlay hidden">
   <div class="panel winPanel">
     <div class="menang">Anda Sampai!</div>
-    <div class="subtitle" style="color:#123d1a;">You made it to Klang &mdash; 2 km conquered!</div>
+    <div class="subtitle" style="color:#123d1a;">You made it to Klang &mdash; 1000 m conquered!</div>
     <div class="score-line">Masa Perjalanan</div>
     <div class="score-num" id="winTime">0s</div>
     <div><button id="winRetryBtn" class="btn blue">Cuba Lagi</button></div>
@@ -261,12 +262,11 @@
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
   function formatDistance(m) {
-    if (m < 1000) return Math.floor(m) + ' m';
-    return (m / 1000).toFixed(2) + ' km';
+    return Math.floor(m) + ' m';
   }
 
   // ---------- Distance / world goal ----------
-  var WIN_DISTANCE = 2000; // metres
+  var WIN_DISTANCE = 1000; // metres
 
   // ---------- Player ----------
   var player = {
@@ -318,8 +318,8 @@
   var MIN_BOOST = -1.6;
   var MAX_BOOST = 3.2;
   var scrollSpeed = baseSpeed;
-  var BOOST_UP_RATE = 0.09;   // +50% over previous 0.06
-  var BOOST_DOWN_RATE = 0.12; // +50% over previous 0.08
+  var BOOST_UP_RATE = 0.2;    // fast, snappy acceleration
+  var BOOST_DOWN_RATE = 0.26; // fast, snappy braking
 
   var speedUpBtn = document.getElementById('speedUpBtn');
   var slowDownBtn = document.getElementById('slowDownBtn');
@@ -352,12 +352,12 @@
   var spawnTimer = 0;
   var potholeTimer = 0;
   var pedTimer = 0;
-  var overtakeTimer = 0;
   var petTimer = 0;
   var debrisTimer = 0;
+  var specialTimer = 0;
 
   var VEHICLE_TYPES = {
-    motorbike: { w: 20, h: 34, vyMul: 2.4, color: '#e63946' },
+    motorbike: { w: 20, h: 34, vyMul: 2.4, color: '#00b14f' },
     car:       { w: 40, h: 62, vyMul: 1.5, color: '#3d5af1' },
     van:       { w: 52, h: 74, vyMul: 1.15, color: '#f4a300' },
     lorry:     { w: 54, h: 130, vyMul: 0.85, color: '#6c757d' }
@@ -376,8 +376,8 @@
   }
 
   function spawnDebris() {
-    var type = pickWeighted([['brick', 3], ['bottle', 3], ['knife', 2]]);
-    var dims = { brick: { w: 22, h: 14 }, bottle: { w: 10, h: 24 }, knife: { w: 8, h: 30 } };
+    var type = pickWeighted([['brick', 3], ['bottle', 3]]);
+    var dims = { brick: { w: 22, h: 14 }, bottle: { w: 13, h: 24 } };
     var d = dims[type];
     var x = rand(road.left + 20, road.right - 20);
     obstacles.push({
@@ -386,23 +386,45 @@
     });
   }
 
-  function spawnVehicleAhead() {
+  function spawnSpecialItem() {
+    // rare, occasional hazard - not part of the regular debris rotation
+    var type = 'knife';
+    var dims = { knife: { w: 8, h: 30 } };
+    var d = dims[type];
+    var x = rand(road.left + 20, road.right - 20);
+    obstacles.push({
+      kind: 'debris', type: type, x: x, y: -40, w: d.w, h: d.h, vyMul: 1,
+      rot: rand(-0.5, 0.5), nearMissShown: false
+    });
+  }
+
+  function findClearVehicleX(w) {
+    var margin = 8;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      var x = rand(road.left + w / 2 + 4, road.right - w / 2 - 4);
+      var clear = true;
+      for (var i = 0; i < obstacles.length; i++) {
+        var o = obstacles[i];
+        if (o.kind !== 'vehicle' || o.hit) continue;
+        if (o.y < H - 160) continue; // only worry about vehicles still near the spawn zone
+        if (Math.abs(o.x - x) < (o.w + w) / 2 + margin) { clear = false; break; }
+      }
+      if (clear) return x;
+    }
+    return null;
+  }
+
+  function spawnVehicle() {
+    // All traffic travels the same direction as the player: bottom to top.
     var type = pick(['motorbike', 'car', 'car', 'van', 'lorry']);
     var def = VEHICLE_TYPES[type];
-    var laneX = rand(road.left + def.w, road.right - def.w);
-    var aggro = 1 + nightProgress * 0.45;
-    obstacles.push(makeVehicle(type, laneX, -def.h - 20, def.vyMul * aggro, def, true));
+    var laneX = findClearVehicleX(def.w);
+    if (laneX === null) return; // road too busy right now, skip this spawn
+    var aggro = 0.55 + nightProgress * 0.9;
+    obstacles.push(makeVehicle(type, laneX, H + def.h + 20, -def.vyMul * aggro, def));
   }
 
-  function spawnVehicleOvertake() {
-    var type = pick(['motorbike', 'car', 'van']);
-    var def = VEHICLE_TYPES[type];
-    var laneX = rand(road.left + def.w, road.right - def.w);
-    var aggro = 1 + nightProgress * 0.45;
-    obstacles.push(makeVehicle(type, laneX, H + def.h + 20, -1.9 * aggro, def, false));
-  }
-
-  function makeVehicle(type, x, y, vyMul, def, comingFromTop) {
+  function makeVehicle(type, x, y, vyMul, def) {
     var lightsState = 'on';
     if (nightProgress > 0.12) {
       var roll = Math.random();
@@ -415,29 +437,31 @@
       kind: 'vehicle', type: type, x: x, y: y,
       w: def.w, h: def.h, vyMul: vyMul, color: def.color,
       wobble: rand(0, Math.PI * 2), lightsState: lightsState,
-      nearMissShown: false
+      nearMissShown: false,
+      staggering: false, staggerT: 0, staggerSlowDur: 0, staggerRecoverDur: 0,
+      braking: false, brakeMul: 1
     };
   }
 
   var PET_TYPES = {
     cat: { w: 15, h: 12 },
-    dog: { w: 19, h: 14 },
-    crocodile: { w: 36, h: 16 }
+    dog: { w: 19, h: 14 }
   };
 
   function spawnPet() {
-    var type = pickWeighted([['cat', 4], ['dog', 4], ['crocodile', 1.4]]);
+    var type = pickWeighted([['cat', 4], ['dog', 4]]);
     var def = PET_TYPES[type];
     var fromLeft = Math.random() < 0.5;
     var startX = fromLeft ? road.left - 12 : road.right + 12;
-    var baseSpeedRange = type === 'cat' ? [2.4, 4.2] : (type === 'dog' ? [1.6, 3.0] : [0.55, 1.1]);
-    var aggro = 1 + nightProgress * 0.5;
+    var baseSpeedRange = type === 'cat' ? [2.4, 4.2] : [1.6, 3.0];
+    var aggro = 0.6 + nightProgress * 0.8;
     var vx = rand(baseSpeedRange[0], baseSpeedRange[1]) * aggro;
     if (!fromLeft) vx = -vx;
     obstacles.push({
       kind: 'pet', type: type, x: startX, y: rand(-60, -10),
       w: def.w, h: def.h, vyMul: 1, vx: vx, walkPhase: rand(0, Math.PI * 2),
-      nearMissShown: false
+      nearMissShown: false,
+      voiceTimer: randInt(25, 75), speechText: null, speechShowT: 0
     });
   }
 
@@ -445,20 +469,41 @@
     var jaywalker = Math.random() < 0.42;
     var fromLeft = Math.random() < 0.5;
     var startX = fromLeft ? road.left - 14 : road.right + 14;
-    var aggro = 1 + nightProgress * 0.4;
+    var aggro = 0.65 + nightProgress * 0.7;
     var targetVx = (jaywalker ? rand(2.6, 4.4) : rand(0.9, 1.3)) * aggro;
     if (!fromLeft) targetVx = -targetVx;
+    var startY = rand(-60, -10);
+    var beingChased = jaywalker && Math.random() < 0.22;
+    if (beingChased) targetVx *= 1.25; // running for their life
+
     obstacles.push({
       kind: 'pedestrian',
       jaywalker: jaywalker,
-      x: startX, y: rand(-60, -10),
+      chased: beingChased,
+      x: startX, y: startY,
       w: 16, h: 26,
       vyMul: 1,
       vx: targetVx,
       walkPhase: rand(0, Math.PI * 2),
       dirChangeTimer: rand(30, 90),
-      nearMissShown: false
+      nearMissShown: false,
+      voiceTimer: beingChased ? randInt(10, 30) : randInt(25, 75), speechText: null, speechShowT: 0
     });
+
+    if (beingChased) {
+      // an armed robber chasing close behind, brandishing a parang
+      var behind = fromLeft ? -20 : 20;
+      obstacles.push({
+        kind: 'robber',
+        x: startX + behind, y: startY + rand(-6, 6),
+        w: 17, h: 27,
+        vyMul: 1,
+        vx: targetVx * 1.05,
+        walkPhase: rand(0, Math.PI * 2),
+        nearMissShown: false,
+        voiceTimer: randInt(15, 45), speechText: null, speechShowT: 0
+      });
+    }
   }
 
   function resetWorld() {
@@ -466,14 +511,14 @@
     distance = 0;
     elapsedMs = 0;
     nightProgress = 0;
-    baseSpeed = 3.4;
+    baseSpeed = 2.3;
     speedBoost = 0;
-    spawnTimer = 0;
-    potholeTimer = 60;
-    pedTimer = 90;
-    overtakeTimer = 200;
-    petTimer = 260;
-    debrisTimer = 130;
+    spawnTimer = 170;
+    potholeTimer = 150;
+    pedTimer = 220;
+    petTimer = 380;
+    debrisTimer = 240;
+    specialTimer = 520;
     nearMissPopups = [];
   }
 
@@ -491,6 +536,7 @@
     pb.x += 6; pb.w -= 12; pb.y += 6; pb.h -= 10;
     for (var i = 0; i < obstacles.length; i++) {
       var o = obstacles[i];
+      if (o.hit) continue;
       var ob = obstacleBBox(o);
       if (o.kind === 'pothole' || o.kind === 'debris') { ob.x += 5; ob.w -= 10; ob.y += 5; ob.h -= 8; }
       if (o.kind === 'pet') { ob.x += 2; ob.w -= 4; ob.y += 2; ob.h -= 4; }
@@ -511,7 +557,7 @@
     if (!player.alive) return;
     for (var i = 0; i < obstacles.length; i++) {
       var o = obstacles[i];
-      if (o.nearMissShown) continue;
+      if (o.nearMissShown || o.hit) continue;
       var dx = Math.abs(o.x - player.x);
       var dy = Math.abs(o.y - player.y);
       var halfW = o.w / 2 + player.w / 2;
@@ -529,6 +575,132 @@
     player.crashTimer = 0;
   }
 
+  // ---------- NPCs / motorcyclists getting hit and flung off the road ----------
+  var VULNERABLE_KINDS = ['pedestrian', 'robber', 'pet'];
+
+  function triggerHit(victim, roadCenterX) {
+    if (victim.hit) return;
+    victim.hit = true;
+    victim.hitTimer = 0;
+    victim.hitDuration = rand(650, 850);
+    victim.speechText = null;
+    var pushDir = (victim.x - roadCenterX) >= 0 ? 1 : -1;
+    victim.hitVX = pushDir * rand(4.5, 8);
+    victim.hitVY = -rand(2.5, 5);
+    victim.hitRot = 0;
+    victim.hitRotSpeed = pushDir * rand(0.26, 0.42);
+    victim.hitScale = 1;
+  }
+
+  function triggerStagger(vehicle) {
+    if (vehicle.staggering || vehicle.hit) return;
+    vehicle.staggering = true;
+    vehicle.staggerT = 0;
+    vehicle.staggerSlowDur = rand(420, 560);
+    vehicle.staggerRecoverDur = rand(500, 750);
+  }
+
+  function checkObstacleObstacleCollisions() {
+    var roadCenterX = road.left + road.width / 2;
+    for (var i = 0; i < obstacles.length; i++) {
+      var a = obstacles[i];
+      if (a.hit || a.kind !== 'vehicle') continue;
+      var ab = obstacleBBox(a);
+
+      for (var j = 0; j < obstacles.length; j++) {
+        if (i === j) continue;
+        var b = obstacles[j];
+        if (b.hit || VULNERABLE_KINDS.indexOf(b.kind) === -1) continue;
+        if (rectsOverlap(ab, obstacleBBox(b))) {
+          triggerHit(b, roadCenterX);
+        }
+      }
+
+      if (a.type === 'motorbike') {
+        for (var k = 0; k < obstacles.length; k++) {
+          if (i === k) continue;
+          var c = obstacles[k];
+          if (c.hit || (c.kind !== 'pothole' && c.kind !== 'debris')) continue;
+          if (rectsOverlap(ab, obstacleBBox(c))) {
+            triggerHit(a, roadCenterX);
+            break;
+          }
+        }
+      } else if (!a.staggering) {
+        for (var m = 0; m < obstacles.length; m++) {
+          if (i === m) continue;
+          var d = obstacles[m];
+          if (d.kind !== 'pothole' && d.kind !== 'debris') continue;
+          if (rectsOverlap(ab, obstacleBBox(d))) {
+            triggerStagger(a);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  function resolveVehicleOverlaps() {
+    var vehicles = [];
+    for (var i = 0; i < obstacles.length; i++) {
+      var o = obstacles[i];
+      if (o.kind === 'vehicle' && !o.hit) vehicles.push(o);
+    }
+    vehicles.sort(function (v1, v2) { return v1.y - v2.y; }); // smallest y = furthest ahead
+    for (var a = 0; a < vehicles.length; a++) {
+      for (var b = a + 1; b < vehicles.length; b++) {
+        var lead = vehicles[a], follow = vehicles[b];
+        if (Math.abs(lead.x - follow.x) < (lead.w + follow.w) / 2 + 6) {
+          var minGap = (lead.h + follow.h) / 2 + 14;
+          if (follow.y - lead.y < minGap) {
+            follow.y = lead.y + minGap;
+          }
+        }
+      }
+    }
+  }
+
+  function updateVehicleStagger(o, dt) {
+    if (!o.staggering) return 1;
+    o.staggerT += dt;
+    var total = o.staggerSlowDur + o.staggerRecoverDur;
+    if (o.staggerT >= total) { o.staggering = false; o.staggerT = 0; return 1; }
+    if (o.staggerT < o.staggerSlowDur) {
+      var lt = o.staggerT;
+      return lt < 150 ? (1 - 0.85 * (lt / 150)) : 0.15;
+    }
+    var rt = clamp((o.staggerT - o.staggerSlowDur) / o.staggerRecoverDur, 0, 1);
+    return 0.15 + 0.85 * rt;
+  }
+
+  function updateVehicleBrake(o) {
+    var gapY = o.y - player.y; // positive = vehicle is below/behind the player
+    var laneOverlap = Math.abs(o.x - player.x) < (o.w / 2 + player.w / 2 + 14);
+    var shouldBrake = player.alive && !o.hit && laneOverlap && gapY > -6 && gapY < 95;
+    if (shouldBrake) {
+      o.brakeMul = Math.max(0.04, o.brakeMul - 0.22);
+      o.braking = true;
+    } else {
+      o.brakeMul = Math.min(1, o.brakeMul + 0.05);
+      o.braking = o.brakeMul < 0.92;
+    }
+    return o.brakeMul;
+  }
+
+  function updateVoice(o, dt, text) {
+    if (o.speechText) {
+      o.speechShowT += dt;
+      if (o.speechShowT > 900) o.speechText = null;
+    } else {
+      o.voiceTimer -= 1;
+      if (o.voiceTimer <= 0) {
+        o.speechText = text;
+        o.speechShowT = 0;
+        o.voiceTimer = randInt(140, 260);
+      }
+    }
+  }
+
   // ---------- Update ----------
   var lastTime = 0;
 
@@ -536,9 +708,14 @@
     if (state !== STATE.PLAY) return;
 
     if (player.alive) {
-      if (speedUpBtn._isActive()) speedBoost = clamp(speedBoost + BOOST_UP_RATE, MIN_BOOST, MAX_BOOST);
-      if (slowDownBtn._isActive()) speedBoost = clamp(speedBoost - BOOST_DOWN_RATE, MIN_BOOST, MAX_BOOST);
-      baseSpeed = Math.min(baseSpeed + 0.0009, 7.5);
+      if (speedUpBtn._isActive()) {
+        speedBoost = clamp(speedBoost + BOOST_UP_RATE, MIN_BOOST, MAX_BOOST);
+      } else if (slowDownBtn._isActive()) {
+        speedBoost = clamp(speedBoost - BOOST_DOWN_RATE, MIN_BOOST, MAX_BOOST);
+      } else {
+        speedBoost += (0 - speedBoost) * 0.05; // ease back to neutral pace when not held
+      }
+      baseSpeed = Math.min(baseSpeed + 0.0005, 6.4);
       scrollSpeed = clamp(baseSpeed + speedBoost, 1.0, 10);
 
       var targetVx = 0;
@@ -559,7 +736,7 @@
       distance += scrollSpeed * 0.06;
       elapsedMs += dt;
       nightProgress = clamp(distance / WIN_DISTANCE, 0, 1);
-      scoreBox.textContent = (distance / 1000).toFixed(2) + ' / ' + (WIN_DISTANCE / 1000).toFixed(2) + ' km';
+      scoreBox.textContent = Math.floor(distance) + ' / ' + WIN_DISTANCE + ' m';
 
       if (distance >= WIN_DISTANCE) {
         distance = WIN_DISTANCE;
@@ -567,32 +744,50 @@
         return;
       }
 
-      var nightSpawnFactor = 1 - nightProgress * 0.32;
+      // difficulty ramps smoothly from very easy (progress 0) to full challenge (progress 1)
+      var spawnFactor = 1.9 - nightProgress * 1.15; // 1.9x waits at the start, 0.75x near the end
 
       potholeTimer -= 1;
-      if (potholeTimer <= 0) { spawnPothole(); potholeTimer = randInt(55, 100); }
+      if (potholeTimer <= 0) { spawnPothole(); potholeTimer = Math.max(45, Math.floor(randInt(90, 150) * spawnFactor)); }
 
       debrisTimer -= 1;
-      if (debrisTimer <= 0) { spawnDebris(); debrisTimer = Math.max(60, Math.floor(randInt(120, 220) * nightSpawnFactor)); }
+      if (debrisTimer <= 0) { spawnDebris(); debrisTimer = Math.max(70, Math.floor(randInt(160, 260) * spawnFactor)); }
+
+      specialTimer -= 1;
+      if (specialTimer <= 0) { spawnSpecialItem(); specialTimer = Math.max(360, Math.floor(randInt(600, 900) * Math.max(spawnFactor, 0.85))); }
 
       spawnTimer -= 1;
       if (spawnTimer <= 0) {
-        spawnVehicleAhead();
-        spawnTimer = Math.max(30, Math.floor(randInt(Math.max(38, 95 - Math.floor(distance / 20)), Math.max(70, 150 - Math.floor(distance / 15))) * nightSpawnFactor));
+        spawnVehicle();
+        spawnTimer = Math.max(32, Math.floor(randInt(70, 130) * spawnFactor));
       }
 
-      overtakeTimer -= 1;
-      if (overtakeTimer <= 0) { spawnVehicleOvertake(); overtakeTimer = Math.max(90, Math.floor(randInt(180, 320) * nightSpawnFactor)); }
-
       pedTimer -= 1;
-      if (pedTimer <= 0) { spawnPedestrian(); pedTimer = Math.max(45, Math.floor(randInt(70, 140) * nightSpawnFactor)); }
+      if (pedTimer <= 0) { spawnPedestrian(); pedTimer = Math.max(45, Math.floor(randInt(110, 190) * spawnFactor)); }
 
       petTimer -= 1;
-      if (petTimer <= 0) { spawnPet(); petTimer = randInt(240, 420); }
+      if (petTimer <= 0) { spawnPet(); petTimer = Math.max(180, Math.floor(randInt(300, 460) * Math.max(spawnFactor, 0.85))); }
 
       for (var i = obstacles.length - 1; i >= 0; i--) {
         var o = obstacles[i];
-        o.y += scrollSpeed * o.vyMul;
+
+        if (o.hit) {
+          o.hitTimer += dt;
+          var ht = clamp(o.hitTimer / o.hitDuration, 0, 1);
+          o.x += o.hitVX;
+          o.y += o.hitVY + scrollSpeed * 0.25;
+          o.hitVX *= 0.94;
+          o.hitVY += 0.22; // gravity arcing it back down
+          o.hitRot += o.hitRotSpeed;
+          o.hitScale = Math.max(0.35, 1 - ht * 0.55);
+          if (ht >= 1 || o.x < -80 || o.x > W + 80 || o.y > H + 120) {
+            obstacles.splice(i, 1);
+          }
+          continue;
+        }
+
+        var speedMul = o.kind === 'vehicle' ? (updateVehicleStagger(o, dt) * updateVehicleBrake(o)) : 1;
+        o.y += scrollSpeed * o.vyMul * speedMul;
 
         if (o.kind === 'vehicle') {
           o.wobble += 0.05;
@@ -608,10 +803,17 @@
               o.dirChangeTimer = randInt(20, 50);
             }
           }
+          updateVoice(o, dt, o.chased ? 'Tolonggg!' : 'Bapa punya jalan!');
         }
         if (o.kind === 'pet') {
           o.x += o.vx;
-          o.walkPhase += o.type === 'crocodile' ? 0.12 : 0.4;
+          o.walkPhase += 0.4;
+          updateVoice(o, dt, o.type === 'cat' ? 'Meow!' : 'Woof!');
+        }
+        if (o.kind === 'robber') {
+          o.x += o.vx;
+          o.walkPhase += 0.6;
+          updateVoice(o, dt, 'Jangan lari!');
         }
 
         if (o.y - o.h > H + 80 || o.y + o.h < -160 || o.x < -100 || o.x > W + 100) {
@@ -619,6 +821,8 @@
         }
       }
 
+      resolveVehicleOverlaps();
+      checkObstacleObstacleCollisions();
       checkCollisions();
       checkNearMissAll();
     } else if (player.crashed) {
@@ -844,17 +1048,47 @@
       ctx.moveTo(o.w / 4, 0); ctx.lineTo(o.w / 4, o.h / 2);
       ctx.stroke();
     } else if (o.type === 'bottle') {
-      ctx.fillStyle = 'rgba(60,140,90,0.9)';
-      roundRect(-o.w / 2, -o.h / 2 + 4, o.w, o.h - 4, 3);
+      // whiskey bottle - square silhouette with blank label, no branding/text
+      var bw = o.w, bh = o.h;
+      // square-shouldered amber glass body
+      ctx.fillStyle = 'rgba(107,62,15,0.94)';
+      roundRect(-bw / 2, -bh / 2 + 7, bw, bh - 7, 1.5);
       ctx.fill();
-      ctx.fillRect(-o.w / 4, -o.h / 2, o.w / 2, 6);
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.fillRect(-o.w / 2 + 2, -o.h / 2 + 8, 1.6, o.h - 14);
-      ctx.fillStyle = '#cfe8d8';
-      ctx.beginPath(); ctx.arc(-o.w / 2 - 2, o.h / 2 - 2, 1.6, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(o.w / 2 + 1, -o.h / 2 + 6, 1.2, 0, Math.PI * 2); ctx.fill();
-    } else {
-      // parang / knife - stylised cartoon blade
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 0.8;
+      roundRect(-bw / 2, -bh / 2 + 7, bw, bh - 7, 1.5);
+      ctx.stroke();
+      // shoulder taper into neck
+      ctx.fillStyle = 'rgba(107,62,15,0.94)';
+      ctx.beginPath();
+      ctx.moveTo(-bw / 2, -bh / 2 + 7);
+      ctx.lineTo(-bw * 0.16, -bh / 2 - 3);
+      ctx.lineTo(bw * 0.16, -bh / 2 - 3);
+      ctx.lineTo(bw / 2, -bh / 2 + 7);
+      ctx.closePath();
+      ctx.fill();
+      // neck
+      ctx.fillRect(-bw * 0.14, -bh / 2 - 8, bw * 0.28, 6);
+      // black cap
+      ctx.fillStyle = '#161616';
+      ctx.fillRect(-bw * 0.16, -bh / 2 - 10, bw * 0.32, 4.5);
+      // blank label patch (shape reference only - no text or logo)
+      ctx.fillStyle = 'rgba(248,244,232,0.95)';
+      roundRect(-bw * 0.38, -bh * 0.04, bw * 0.76, bh * 0.34, 1.5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 0.7;
+      roundRect(-bw * 0.38, -bh * 0.04, bw * 0.76, bh * 0.34, 1.5);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.beginPath();
+      ctx.moveTo(-bw * 0.3, bh * 0.06); ctx.lineTo(bw * 0.3, bh * 0.06);
+      ctx.stroke();
+      // glass highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillRect(-bw / 2 + 2, -bh / 2 + 12, 1.6, bh - 22);
+    } else if (o.type === 'knife') {
+      // parang - stylised cartoon blade
       ctx.fillStyle = '#8a5a2b';
       ctx.fillRect(-2, o.h / 2 - 10, 4, 10);
       ctx.fillStyle = '#c7ccd1';
@@ -880,6 +1114,13 @@
     ctx.save();
     ctx.translate(o.x, o.y);
     var wob = o.type === 'motorbike' ? Math.sin(o.wobble) * 1.4 : 0;
+    if (o.staggering && o.staggerT < o.staggerSlowDur) {
+      var shakeAmt = 2.6 * (1 - o.staggerT / o.staggerSlowDur);
+      wob += Math.sin(o.staggerT * 0.1) * shakeAmt;
+    }
+    if (o.braking) {
+      wob += Math.sin(o.wobble * 5) * 1.5 * (1 - o.brakeMul);
+    }
     ctx.translate(wob, 0);
 
     var w = o.w, h = o.h;
@@ -900,9 +1141,24 @@
       ctx.fill();
       ctx.fillStyle = '#333';
       ctx.beginPath(); ctx.arc(0, -h / 2 + 4, w / 2.3, 0, Math.PI * 2); ctx.fill();
+
+      // delivery box mounted on the back (Grab-delivery style, unbranded)
+      ctx.fillStyle = o.color;
+      roundRect(-6.5, h / 2 - 15, 13, 15, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1;
+      roundRect(-6.5, h / 2 - 15, 13, 15, 2.5);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-6.5, h / 2 - 7.5); ctx.lineTo(6.5, h / 2 - 7.5);
+      ctx.stroke();
+
       ctx.fillStyle = '#ffd27a';
       ctx.beginPath(); ctx.arc(0, -h / 2 - 4, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#2b6cb0';
+      ctx.fillStyle = '#0b8a3e';
       ctx.fillRect(-6, -h / 2 + 2, 12, 18);
 
       if (showLights && o.lightsState !== 'off') {
@@ -910,6 +1166,53 @@
         ctx.beginPath(); ctx.arc(0, leadingY, 2.6, 0, Math.PI * 2); ctx.fill();
         headlightGlowSources.push({ x: o.x + wob, y: o.y + leadingY, r: 26, strength: nightProgress });
       }
+    } else if (o.type === 'car') {
+      // compact 5-door hatchback silhouette (shape reference only, no branding)
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + 11, -h / 2);
+      ctx.quadraticCurveTo(-w / 2, -h / 2, -w / 2, -h / 2 + 15);
+      ctx.lineTo(-w / 2 - 1, h / 2 - 9);
+      ctx.quadraticCurveTo(-w / 2 - 1, h / 2, -w / 2 + 8, h / 2);
+      ctx.lineTo(w / 2 - 8, h / 2);
+      ctx.quadraticCurveTo(w / 2 + 1, h / 2, w / 2 + 1, h / 2 - 9);
+      ctx.lineTo(w / 2, -h / 2 + 15);
+      ctx.quadraticCurveTo(w / 2, -h / 2, w / 2 - 11, -h / 2);
+      ctx.closePath();
+      ctx.fillStyle = o.color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // wheel arch shading, bulging at each corner
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      ctx.beginPath(); ctx.ellipse(-w / 2 + 2, -h / 2 + 17, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(w / 2 - 2, -h / 2 + 17, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(-w / 2 + 2, h / 2 - 17, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(w / 2 - 2, h / 2 - 17, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+
+      // tall wraparound greenhouse (front windshield -> roof -> rear hatch glass)
+      ctx.fillStyle = 'rgba(180,220,255,0.88)';
+      roundRect(-w / 2 + 5, -h / 2 + 12, w - 10, h * 0.5, 7);
+      ctx.fill();
+      // beltline split between windshield and hatch glass
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + 5, -h / 2 + 12 + h * 0.5 * 0.62);
+      ctx.lineTo(w / 2 - 5, -h / 2 + 12 + h * 0.5 * 0.62);
+      ctx.stroke();
+
+      // side mirrors
+      ctx.fillStyle = o.color;
+      ctx.fillRect(-w / 2 - 4, -h / 2 + 15, 4, 5);
+      ctx.fillRect(w / 2, -h / 2 + 15, 4, 5);
+
+      ctx.fillStyle = '#181818';
+      ctx.fillRect(-w / 2 - 3, -h / 2 + 10, 6, 14);
+      ctx.fillRect(w / 2 - 3, -h / 2 + 10, 6, 14);
+      ctx.fillRect(-w / 2 - 3, h / 2 - 24, 6, 14);
+      ctx.fillRect(w / 2 - 3, h / 2 - 24, 6, 14);
     } else {
       var r = 8;
       roundRect(-w / 2, -h / 2, w, h, r);
@@ -937,7 +1240,9 @@
           ctx.fillRect(-w / 2 + 4, -h / 2 + 34 + s * 24, w - 8, 14);
         }
       }
+    }
 
+    if (o.type !== 'motorbike') {
       var lx = -w / 2 + 6, rx = w / 2 - 6;
       var leftOn = o.lightsState === 'on' || o.lightsState === 'rightBroken';
       var rightOn = o.lightsState === 'on' || o.lightsState === 'leftBroken';
@@ -955,6 +1260,25 @@
           ctx.beginPath(); ctx.arc(rx, leadingY, 2.4, 0, Math.PI * 2); ctx.fill();
           headlightGlowSources.push({ x: o.x + wob + rx, y: o.y + leadingY, r: 24, strength: nightProgress });
         }
+      }
+    }
+    if (o.braking) {
+      var rearY = -leadingY;
+      var brakeIntensity = 1 - o.brakeMul;
+      if (brakeIntensity > 0.05) {
+        ctx.fillStyle = 'rgba(255,30,30,' + (0.55 + brakeIntensity * 0.4).toFixed(2) + ')';
+        if (o.type === 'motorbike') {
+          ctx.beginPath(); ctx.arc(0, rearY, 2.6, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.beginPath(); ctx.arc(-w / 2 + 6, rearY, 2.6, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(w / 2 - 6, rearY, 2.6, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(20,20,20,' + (0.3 * brakeIntensity).toFixed(2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2 + 4, rearY + 3); ctx.lineTo(-w / 2 + 4, rearY + 12);
+        ctx.moveTo(w / 2 - 4, rearY + 3); ctx.lineTo(w / 2 - 4, rearY + 12);
+        ctx.stroke();
       }
     }
     ctx.restore();
@@ -1027,10 +1351,85 @@
     ctx.restore();
   }
 
+  function drawRobber(o) {
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    var stride = Math.sin(o.walkPhase) * 7;
+    var travelSign = o.vx >= 0 ? 1 : -1;
+    var skin = '#e0ac74';
+
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(0, o.h / 2 + 3, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // running legs
+    ctx.strokeStyle = '#1c1c1c';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-3, 4); ctx.lineTo(-3 + stride * 0.7, o.h / 2);
+    ctx.moveTo(3, 4); ctx.lineTo(3 - stride * 0.7, o.h / 2);
+    ctx.stroke();
+
+    // dark hoodie torso, leaning forward into the chase
+    ctx.save();
+    ctx.rotate(travelSign * 0.12);
+    ctx.fillStyle = '#33363d';
+    roundRect(-6, -7, 12, 17, 4);
+    ctx.fill();
+    ctx.restore();
+
+    // head with hood shadow
+    ctx.fillStyle = skin;
+    ctx.beginPath();
+    ctx.arc(0, -13, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2b2e34';
+    ctx.beginPath();
+    ctx.arc(0, -16, 6.6, Math.PI, 0);
+    ctx.fill();
+    ctx.fillRect(-6.6, -16, 13.2, 3);
+
+    // trailing (non-weapon) arm
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-travelSign * 4, -6);
+    ctx.lineTo(-travelSign * 9, 0);
+    ctx.stroke();
+
+    // arm raised forward brandishing a small parang
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(travelSign * 4, -8);
+    ctx.lineTo(travelSign * 11, -15);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(travelSign * 11, -15);
+    ctx.rotate(travelSign * -0.9);
+    ctx.fillStyle = '#8a5a2b';
+    ctx.fillRect(-1.5, 0, 3, 6);
+    ctx.fillStyle = '#c7ccd1';
+    ctx.beginPath();
+    ctx.moveTo(-2, 0);
+    ctx.quadraticCurveTo(-4, -6, 0, -11);
+    ctx.quadraticCurveTo(3, -6, 2, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
   function drawPet(o) {
     ctx.save();
     ctx.translate(o.x, o.y);
-    var bounce = Math.sin(o.walkPhase) * (o.type === 'crocodile' ? 0.6 : 2.2);
+    var bounce = Math.sin(o.walkPhase) * 2.2;
     ctx.translate(0, -Math.abs(bounce));
     var facing = o.vx >= 0 ? 1 : -1;
 
@@ -1055,7 +1454,8 @@
       ctx.moveTo(-facing * o.w / 2, 0);
       ctx.quadraticCurveTo(-facing * o.w / 2 - facing * 10, -6 + bounce, -facing * o.w / 2 - facing * 6, -10);
       ctx.stroke();
-    } else if (o.type === 'dog') {
+    } else {
+      // dog
       ctx.fillStyle = '#a9713f';
       roundRect(-o.w / 2, -o.h / 2, o.w, o.h, 5);
       ctx.fill();
@@ -1069,25 +1469,6 @@
       ctx.moveTo(-facing * o.w / 2, -2);
       ctx.lineTo(-facing * o.w / 2 - facing * 8, -8 + Math.sin(o.walkPhase * 2) * 4);
       ctx.stroke();
-    } else {
-      // crocodile
-      ctx.fillStyle = '#4c7a3f';
-      roundRect(-o.w / 2, -o.h / 2, o.w * 0.72, o.h, 4);
-      ctx.fill();
-      ctx.fillRect(facing * o.w / 2 - facing * o.w * 0.05, -o.h / 4, facing * o.w * 0.32, o.h / 2);
-      ctx.fillStyle = '#375c2c';
-      for (var t = 0; t < 3; t++) {
-        ctx.beginPath();
-        ctx.moveTo(-o.w / 2 + t * (o.w * 0.72 / 3) + 3, -o.h / 2);
-        ctx.lineTo(-o.w / 2 + t * (o.w * 0.72 / 3) + 7, -o.h / 2 - 5);
-        ctx.lineTo(-o.w / 2 + t * (o.w * 0.72 / 3) + 11, -o.h / 2);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.fillStyle = '#e9d98a';
-      ctx.beginPath();
-      ctx.arc(facing * o.w * 0.18, -o.h / 2 + 3, 1.6, 0, Math.PI * 2);
-      ctx.fill();
     }
     ctx.restore();
   }
@@ -1274,6 +1655,37 @@
     }
   }
 
+  function drawTalkBubble(x, y, text, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = 'bold 10.5px sans-serif';
+    var padX = 6, bh = 15;
+    var tw = ctx.measureText(text).width;
+    var bw = tw + padX * 2;
+    var bx = x - bw / 2, by = y - bh;
+    ctx.fillStyle = '#fff';
+    roundRect(bx, by, bw, bh, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1.3;
+    roundRect(bx, by, bw, bh, 5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y);
+    ctx.lineTo(x, y + 6);
+    ctx.lineTo(x + 4, y);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.strokeStyle = '#222';
+    ctx.stroke();
+    ctx.fillStyle = '#222';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, by + bh / 2 + 1);
+    ctx.restore();
+  }
+
   function drawNightOverlay() {
     if (nightProgress <= 0.001) return;
     var duskAlpha = Math.sin(Math.min(nightProgress, 0.5) / 0.5 * Math.PI) * 0.16;
@@ -1324,19 +1736,54 @@
     drawBackground(bgScroll);
     if (player.alive && state === STATE.PLAY) bgScroll += scrollSpeed;
 
-    var sorted = obstacles.slice().sort(function (a, b) { return a.y - b.y; });
+    var groundObs = [];
+    var raisedObs = [];
+    for (var g = 0; g < obstacles.length; g++) {
+      var go = obstacles[g];
+      if (go.kind === 'pothole' || go.kind === 'debris') groundObs.push(go);
+      else raisedObs.push(go);
+    }
+    groundObs.sort(function (a, b) { return a.y - b.y; });
+    raisedObs.sort(function (a, b) { return a.y - b.y; });
+
+    // ground layer: flush with the road surface, always beneath vehicles/pedestrians
+    for (var gi = 0; gi < groundObs.length; gi++) {
+      var gobs = groundObs[gi];
+      if (gobs.kind === 'pothole') drawPothole(gobs);
+      else drawDebris(gobs);
+    }
+
     var playerDrawn = false;
-    for (var i = 0; i < sorted.length; i++) {
-      var o = sorted[i];
+    for (var i = 0; i < raisedObs.length; i++) {
+      var o = raisedObs[i];
       if (!playerDrawn && o.y > player.y) {
         drawPlayer();
         playerDrawn = true;
       }
-      if (o.kind === 'pothole') drawPothole(o);
-      else if (o.kind === 'debris') drawDebris(o);
-      else if (o.kind === 'vehicle') drawVehicle(o);
+
+      var hitAnim = o.hit;
+      if (hitAnim) {
+        var ht2 = clamp(o.hitTimer / o.hitDuration, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 1 - Math.pow(ht2, 2);
+        ctx.translate(o.x, o.y);
+        ctx.rotate(o.hitRot);
+        ctx.scale(o.hitScale, o.hitScale);
+        ctx.translate(-o.x, -o.y);
+      }
+
+      if (o.kind === 'vehicle') drawVehicle(o);
       else if (o.kind === 'pedestrian') drawPedestrian(o);
+      else if (o.kind === 'robber') drawRobber(o);
       else if (o.kind === 'pet') drawPet(o);
+
+      if (hitAnim) ctx.restore();
+
+      if (!hitAnim && o.speechText) {
+        var st = o.speechShowT;
+        var sAlpha = st < 120 ? st / 120 : (st > 700 ? Math.max(0, 1 - (st - 700) / 200) : 1);
+        drawTalkBubble(o.x, o.y - o.h / 2 - 8, o.speechText, clamp(sAlpha, 0, 1));
+      }
     }
     if (!playerDrawn) drawPlayer();
 
